@@ -43,8 +43,10 @@ var (
 	OwnerUsername    = getEnv("OWNER_USERNAME", "")
 	DevURL           = getEnv("DEV_URL", getEnv("DEVELOPER_URL", ""))
 	DisableColour    = getEnvBool("DISABLE_COLOUR", false)
-	MeowAPIURL       = getEnv("MEOW_API_URL", "https://music.yukiapi.site")
-	MeowAPIKey       = getEnv("MEOW_API_KEY")
+	YukiAPIURL       = getEnv("YUKI_API_URL", getEnv("MEOW_API_URL", "https://music.yukiapi.site"))
+	YukiBackupURL    = getEnv("YUKI_BACKUP_URL", "https://play.yukiapi.site")
+	YukiAPIKey       = getEnv("YUKI_API_KEY", getEnv("YUKI_KEY", getEnv("MEOW_API_KEY")))
+	YukiITag         = getEnv("YUKI_ITAG")
 	AloneMusicAPIURL = getEnv("ALONEMUSIC_API_URL", "https://api.riteshyt.in")
 	AloneMusicAPIKey = getEnv("ALONEMUSIC_API_KEY")
 	OneGrabAPIKey    = getEnv("ONEGRAB_API_KEY")
@@ -61,6 +63,12 @@ var (
 	YouTubeCookiesFile = getEnv("YOUTUBE_COOKIES_FILE", "config/cookie/cookie.txt")
 	SetCmds            = getEnvBool("SET_CMDS", false)
 	MaxAuthUsers       = getEnvInt("MAX_AUTH_USERS", 25)
+
+	// safe_send: permission-error suppression for group chats.
+	// See kanha/core/safe_send.go for full documentation.
+	SafeSendMuteTTL     = getEnvDuration("SAFE_SEND_MUTE_TTL", 10*time.Minute)
+	SafeSendMaxFailures = getEnvInt("SAFE_SEND_MAX_FAILURES", 5)
+	SafeSendAutoLeave   = getEnvBool("SAFE_SEND_AUTO_LEAVE", false)
 
 	StartImages = getEnvStrings("START_IMAGES")
 

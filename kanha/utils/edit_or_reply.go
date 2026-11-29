@@ -26,6 +26,13 @@ import (
 	"KanhaMusic/kanha/logger"
 )
 
+// SafeSendFn is an optional hook set by kanha/core at startup.
+// It allows EOR to route the fallback reply through the permission-error
+// suppression layer without creating an import cycle (utils → core → utils).
+//
+// If nil, the raw m.ReplyText is used (original behaviour, no suppression).
+var SafeSendFn func(c *td.Client, msg *td.Message, text string, opts *td.SendTextMessageOpts) (*td.Message, error)
+
 func callerInfo(skip int) string {
 	_, file, line, ok := runtime.Caller(skip)
 	if !ok {
@@ -35,6 +42,8 @@ func callerInfo(skip int) string {
 }
 
 // EOR edits a message, falling back to delete + reply on edit failure.
+// Permission errors (bot has no right to post) are swallowed silently via the
+// safe_send wrapper so they don't appear as handler errors in the logs.
 func EOR(
 	c *td.Client,
 	msg *td.Message,
@@ -55,7 +64,14 @@ func EOR(
 			replyOpts.ReplyMarkup = opts.ReplyMarkup
 			replyOpts.DisableWebPagePreview = opts.DisableWebPagePreview
 		}
-		m, err = msg.ReplyText(c, text, replyOpts)
+		// Use SafeSendFn (injected by kanha/core at startup) so permission
+		// errors are suppressed and muted-chat logic is applied.
+		// Falls back to raw ReplyText if the hook is not set.
+		if SafeSendFn != nil {
+			m, err = SafeSendFn(c, msg, text, replyOpts)
+		} else {
+			m, err = msg.ReplyText(c, text, replyOpts)
+		}
 	}
 
 	if err != nil {

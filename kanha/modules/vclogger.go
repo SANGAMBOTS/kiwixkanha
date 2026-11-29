@@ -286,7 +286,7 @@ func sendVCLog(chatID, userID int64, ass *core.Assistant, joined bool, total int
 		text = F(chatID, "vclog_leave", locales.Arg{"user_id": userID, "name": name, "username": username, "total": total})
 	}
 
-	sent, err := core.Bot.SendTextMessage(chatID, text, &td.SendTextMessageOpts{
+	sent, err := core.SafeSend(core.Bot, chatID, text, &td.SendTextMessageOpts{
 		ParseMode: "HTML",
 	})
 	if err == nil && sent != nil {

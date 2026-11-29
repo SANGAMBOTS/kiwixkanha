@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"KanhaMusic/kanha/logger"
+	"KanhaMusic/kanha/utils"
 
 	td "github.com/Kanha/Meow"
 	gotdlogger "github.com/Kanha/Meow/logger"
@@ -117,6 +118,10 @@ func initBot() error {
 		return fmt.Errorf("failed to start bot: %w", err)
 	}
 	Bot = client
+
+	// Wire the safe-send hook into the utils package so that EOR can suppress
+	// permission errors without creating a utils→core import cycle.
+	utils.SafeSendFn = SafeReply
 
 	if config.LoggerID != 0 {
 		_, _ = client.SendTextMessage(config.LoggerID, "Bot Started", nil)

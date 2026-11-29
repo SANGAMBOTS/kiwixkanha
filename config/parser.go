@@ -4,6 +4,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func fallback[T any](def []T) T {
@@ -62,6 +63,20 @@ func getEnvInt64(key string, def ...int64) int64 {
 	}
 
 	return n
+}
+
+func getEnvDuration(key string, def ...time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback(def)
+	}
+
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		logr.Fatalf("invalid duration value for %s: %q", key, v)
+	}
+
+	return d
 }
 
 func getEnvStrings(key string, def ...[]string) []string {

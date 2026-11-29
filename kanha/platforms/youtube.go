@@ -342,13 +342,8 @@ func (p *YouTubePlatform) performSearch(query string, limit int) ([]*state.Track
 	}
 
 	if err := p.callInnerTube("search", payload, &result); err != nil {
-		logger.Warnf("[YouTube] InnerTube search failed (%v); trying yt-dlp search with cookies", err)
-		if ytdlpRaw, ok := GetPlatform(PlatformYtDlp); ok {
-			if ytdlp, ok := ytdlpRaw.(*YtdlpPlatform); ok {
-				return ytdlp.SearchTracks(query, limit, false)
-			}
-		}
-		return nil, err
+		logger.Warnf("[YouTube] InnerTube search failed (%v); trying fallback search", err)
+		return p.fallbackSearch(query, limit, err)
 	}
 
 	contents, ok := dig(
@@ -357,25 +352,42 @@ func (p *YouTubePlatform) performSearch(query string, limit int) ([]*state.Track
 		"primaryContents", "sectionListRenderer", "contents",
 	).([]any)
 	if !ok {
-		logger.Warn("[YouTube] InnerTube search returned unexpected structure; trying yt-dlp search with cookies")
-		if ytdlpRaw, ok := GetPlatform(PlatformYtDlp); ok {
-			if ytdlp, ok := ytdlpRaw.(*YtdlpPlatform); ok {
-				return ytdlp.SearchTracks(query, limit, false)
-			}
-		}
-		return nil, errors.New("invalid search results structure")
+		logger.Warn("[YouTube] InnerTube search returned unexpected structure; trying fallback search")
+		return p.fallbackSearch(query, limit, errors.New("invalid search results structure"))
 	}
 
 	var tracks []*state.Track
 	p.parseNodes(contents, &tracks, limit, "videoRenderer")
 	if len(tracks) == 0 {
-		if ytdlpRaw, ok := GetPlatform(PlatformYtDlp); ok {
-			if ytdlp, ok := ytdlpRaw.(*YtdlpPlatform); ok {
-				return ytdlp.SearchTracks(query, limit, false)
+		return p.fallbackSearch(query, limit, nil)
+	}
+	return tracks, nil
+}
+
+func (p *YouTubePlatform) fallbackSearch(query string, limit int, origErr error) ([]*state.Track, error) {
+	if yukiRaw, ok := GetPlatform(PlatformYuki); ok {
+		if yuki, ok := yukiRaw.(*YukiPlatform); ok && yuki.isConfigured() {
+			ctx, cancel := context.WithTimeout(context.Background(), yukiAPITimeout)
+			tracks, err := yuki.Search(ctx, query, false)
+			cancel()
+			if err == nil && len(tracks) > 0 {
+				if limit > 0 && len(tracks) > limit {
+					tracks = tracks[:limit]
+				}
+				return tracks, nil
 			}
 		}
 	}
-	return tracks, nil
+
+	if ytdlpRaw, ok := GetPlatform(PlatformYtDlp); ok {
+		if ytdlp, ok := ytdlpRaw.(*YtdlpPlatform); ok {
+			return ytdlp.SearchTracks(query, limit, false)
+		}
+	}
+	if origErr != nil {
+		return nil, origErr
+	}
+	return nil, nil
 }
 
 func (p *YouTubePlatform) fetchVideo(videoID string) (*state.Track, error) {

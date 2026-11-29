@@ -196,6 +196,17 @@ func formatSupportURL(group string) string {
 	return g
 }
 
+func formatOwnerURL(ownerID int64, ownerUsername string) string {
+	u := strings.TrimSpace(ownerUsername)
+	if u != "" {
+		return "https://t.me/" + strings.TrimPrefix(u, "@")
+	}
+	if ownerID != 0 {
+		return fmt.Sprintf("tg://user?id=%d", ownerID)
+	}
+	return ""
+}
+
 // buildGuestCardText implements the promotional card layout from guest.py.
 func buildGuestCardText(username, name string, emojis GuestEmojis, fancy bool) string {
 	n := html.EscapeString(name)
@@ -217,20 +228,16 @@ func buildGuestCardText(username, name string, emojis GuestEmojis, fancy bool) s
 	return text
 }
 
-// buildGuestKeyboard creates the inline keyboard matching guest.py.
-func buildGuestKeyboard(username string, supportChat string, ownerID int64, emojis GuestEmojis, fancy bool) *InlineKeyboardMarkup {
+// buildGuestKeyboard creates the inline keyboard matching guest.py using standard URL buttons.
+// Plain standard URL buttons without experimental style or custom emoji attributes
+// ensure full compatibility across all Telegram Bot API servers and clients.
+func buildGuestKeyboard(username string, supportChat string, ownerID int64, ownerUsername string) *InlineKeyboardMarkup {
 	var rows [][]InlineKeyboardButton
 
 	// Row 1: Add me to your group (from guest.py)
 	btnRow1 := InlineKeyboardButton{
 		Text: "✙ ʌᴅᴅ ϻє ɪη ʏσυʀ ɢʀσυᴘ ✙",
 		URL:  fmt.Sprintf("https://t.me/%s?startgroup=true", username),
-	}
-	if fancy {
-		btnRow1.Style = "primary"
-		if emojis.Rocket != "" {
-			btnRow1.IconCustomEmojiID = emojis.Rocket
-		}
 	}
 	rows = append(rows, []InlineKeyboardButton{btnRow1})
 
@@ -242,21 +249,18 @@ func buildGuestKeyboard(username string, supportChat string, ownerID int64, emoj
 			Text: "sᴜᴘᴘᴏʀᴛ",
 			URL:  supportURL,
 		}
-		if fancy && emojis.Chat != "" {
-			btnSupport.IconCustomEmojiID = emojis.Chat
-		}
 		row2 = append(row2, btnSupport)
 	}
-	if ownerID != 0 {
+
+	ownerURL := formatOwnerURL(ownerID, ownerUsername)
+	if ownerURL != "" {
 		btnOwner := InlineKeyboardButton{
 			Text: "ᴏᴡɴᴇʀ",
-			URL:  fmt.Sprintf("tg://user?id=%d", ownerID),
-		}
-		if fancy && emojis.Headphones != "" {
-			btnOwner.IconCustomEmojiID = emojis.Headphones
+			URL:  ownerURL,
 		}
 		row2 = append(row2, btnOwner)
 	}
+
 	if len(row2) > 0 {
 		rows = append(rows, row2)
 	}
@@ -267,7 +271,7 @@ func buildGuestKeyboard(username string, supportChat string, ownerID int64, emoj
 }
 
 // buildGuestResult constructs the full GuestQueryResultArticle for Bot API.
-func buildGuestResult(username, name, supportChat, thumbURL string, ownerID int64, emojis GuestEmojis, fancy bool) GuestQueryResultArticle {
+func buildGuestResult(username, name, supportChat, thumbURL string, ownerID int64, ownerUsername string, emojis GuestEmojis, fancy bool) GuestQueryResultArticle {
 	if thumbURL == "" {
 		thumbURL = "https://files.catbox.moe/qv2ob4.jpg"
 	}
@@ -286,7 +290,7 @@ func buildGuestResult(username, name, supportChat, thumbURL string, ownerID int6
 				IsDisabled: true,
 			},
 		},
-		ReplyMarkup: buildGuestKeyboard(username, supportChat, ownerID, emojis, fancy),
+		ReplyMarkup: buildGuestKeyboard(username, supportChat, ownerID, ownerUsername),
 	}
 }
 
@@ -427,6 +431,23 @@ func (c *defaultBotAPIClient) AnswerGuestQuery(ctx context.Context, qid string, 
 		GuestQueryID: qid,
 		Result:       result,
 	}
+
+	hasKeyboard := result.ReplyMarkup != nil && len(result.ReplyMarkup.InlineKeyboard) > 0
+	buttonCount := 0
+	rowCount := 0
+	if hasKeyboard {
+		rowCount = len(result.ReplyMarkup.InlineKeyboard)
+		for _, row := range result.ReplyMarkup.InlineKeyboard {
+			buttonCount += len(row)
+		}
+	}
+	guestLog.Infof("[Diagnostic] answerGuestQuery outgoing: qid=%s, reply_markup_present=%t, rows=%d, total_buttons=%d",
+		qid, hasKeyboard, rowCount, buttonCount)
+
+	if payloadBytes, err := json.Marshal(params); err == nil {
+		guestLog.Debugf("[Diagnostic] answerGuestQuery outgoing payload structure: %s", string(payloadBytes))
+	}
+
 	var resp botAPIResponseRaw
 	if err := c.doRequest(ctx, "answerGuestQuery", params, &resp); err != nil {
 		return nil, err
@@ -486,11 +507,12 @@ func (c *dedupeCache) AddOrCheck(id string) bool {
 
 // GuestService coordinates the background polling and answering of guest queries.
 type GuestService struct {
-	Client      BotAPIClient
-	SupportChat string
-	OwnerID     int64
-	ThumbURL    string
-	Emojis      GuestEmojis
+	Client        BotAPIClient
+	SupportChat   string
+	OwnerID       int64
+	OwnerUsername string
+	ThumbURL      string
+	Emojis        GuestEmojis
 
 	cachedFancy *GuestQueryResultArticle
 	cachedPlain *GuestQueryResultArticle
@@ -501,18 +523,23 @@ type GuestService struct {
 }
 
 // NewGuestService constructs a GuestService with the default Bot API client.
-func NewGuestService(token, supportChat string, ownerID int64) *GuestService {
+func NewGuestService(token, supportChat string, ownerID int64, ownerUsername ...string) *GuestService {
+	ownerUser := ""
+	if len(ownerUsername) > 0 {
+		ownerUser = ownerUsername[0]
+	}
 	thumb := getEnvFirst("GUEST_THUMB_URL", "THUMB_URL")
 	if thumb == "" {
 		thumb = "https://files.catbox.moe/qv2ob4.jpg"
 	}
 	return &GuestService{
-		Client:      newDefaultBotAPIClient(token, ""),
-		SupportChat: supportChat,
-		OwnerID:     ownerID,
-		ThumbURL:    thumb,
-		Emojis:      loadGuestEmojis(),
-		dedupe:      newDedupeCache(5 * time.Minute),
+		Client:        newDefaultBotAPIClient(token, ""),
+		SupportChat:   supportChat,
+		OwnerID:       ownerID,
+		OwnerUsername: ownerUser,
+		ThumbURL:      thumb,
+		Emojis:        loadGuestEmojis(),
+		dedupe:        newDedupeCache(5 * time.Minute),
 	}
 }
 
@@ -523,8 +550,8 @@ func (s *GuestService) cacheCards(username, name string) {
 	s.cachedUser = username
 	s.cachedName = name
 
-	fancy := buildGuestResult(username, name, s.SupportChat, s.ThumbURL, s.OwnerID, s.Emojis, true)
-	plain := buildGuestResult(username, name, s.SupportChat, s.ThumbURL, s.OwnerID, s.Emojis, false)
+	fancy := buildGuestResult(username, name, s.SupportChat, s.ThumbURL, s.OwnerID, s.OwnerUsername, s.Emojis, true)
+	plain := buildGuestResult(username, name, s.SupportChat, s.ThumbURL, s.OwnerID, s.OwnerUsername, s.Emojis, false)
 	s.cachedFancy = &fancy
 	s.cachedPlain = &plain
 }
@@ -845,7 +872,7 @@ func StartGuestMode(ctx context.Context) {
 	guestCancel = cancel
 	guestRunning.Store(true)
 
-	service := NewGuestService(token, config.SupportChat, config.OwnerID)
+	service := NewGuestService(token, config.SupportChat, config.OwnerID, config.OwnerUsername)
 
 	go func() {
 		defer func() {

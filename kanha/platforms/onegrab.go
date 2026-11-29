@@ -96,7 +96,7 @@ func (o *OneGrabPlatform) Name() state.PlatformName {
 func (o *OneGrabPlatform) Priority() int {
 	// AloneMusic: 100
 	// OneGrab:    95
-	// Meow:       85
+	// Yuki:       85
 	return 95
 }
 

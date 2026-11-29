@@ -138,7 +138,9 @@ func executeRestart(
 
 	for roomChatID := range core.AllRooms() {
 		core.DropRoom(roomChatID)
-		if _, err := c.SendTextMessage(roomChatID, F(roomChatID, "restart_service", locales.Arg{
+		// Use SafeSend so "not enough rights" errors in group chats are
+		// suppressed instead of aborting the restart loop.
+		if _, err := core.SafeSend(c, roomChatID, F(roomChatID, "restart_service", locales.Arg{
 			"bot": mentionOf(c.Me, c.Me.Id),
 		}), nil); err != nil {
 			return err

@@ -7,6 +7,7 @@ package modules
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -147,20 +148,14 @@ func TestBuildGuestCardText(t *testing.T) {
 }
 
 func TestBuildGuestKeyboard(t *testing.T) {
-	emojis := GuestEmojis{
-		Rocket:     "5001",
-		Chat:       "5004",
-		Headphones: "5005",
-	}
-
-	// Fancy keyboard
-	kbFancy := buildGuestKeyboard("TestKiwiBot", "@KiwiSupport", 99887766, emojis, true)
-	if len(kbFancy.InlineKeyboard) < 1 {
-		t.Fatalf("expected at least 1 row in keyboard")
+	// Standard keyboard
+	kb := buildGuestKeyboard("TestKiwiBot", "@KiwiSupport", 99887766, "OwnerUser")
+	if len(kb.InlineKeyboard) != 2 {
+		t.Fatalf("expected 2 rows in keyboard, got %d", len(kb.InlineKeyboard))
 	}
 
 	// Row 1: Add me to your group matching guest.py
-	row1 := kbFancy.InlineKeyboard[0]
+	row1 := kb.InlineKeyboard[0]
 	if len(row1) != 1 {
 		t.Fatalf("expected 1 button in row 1, got %d", len(row1))
 	}
@@ -170,24 +165,129 @@ func TestBuildGuestKeyboard(t *testing.T) {
 	if row1[0].URL != "https://t.me/TestKiwiBot?startgroup=true" {
 		t.Errorf("row 1 button URL mismatch: %q", row1[0].URL)
 	}
-	if row1[0].Style != "primary" {
-		t.Errorf("row 1 button style expected 'primary', got %q", row1[0].Style)
+	// Verify no experimental style or custom emoji attributes are set
+	if row1[0].Style != "" {
+		t.Errorf("button style must be empty for standard URL buttons, got %q", row1[0].Style)
 	}
-	if row1[0].IconCustomEmojiID != "5001" {
-		t.Errorf("row 1 button custom emoji expected '5001', got %q", row1[0].IconCustomEmojiID)
+	if row1[0].IconCustomEmojiID != "" {
+		t.Errorf("button custom emoji must be empty for standard URL buttons, got %q", row1[0].IconCustomEmojiID)
 	}
 
-	// Plain keyboard
-	kbPlain := buildGuestKeyboard("TestKiwiBot", "@KiwiSupport", 99887766, emojis, false)
-	for rIdx, r := range kbPlain.InlineKeyboard {
-		for bIdx, btn := range r {
-			if btn.Style != "" {
-				t.Errorf("plain button [%d][%d] had non-empty style: %s", rIdx, bIdx, btn.Style)
-			}
-			if btn.IconCustomEmojiID != "" {
-				t.Errorf("plain button [%d][%d] had non-empty IconCustomEmojiID: %s", rIdx, bIdx, btn.IconCustomEmojiID)
-			}
-		}
+	// Row 2: Support and Owner
+	row2 := kb.InlineKeyboard[1]
+	if len(row2) != 2 {
+		t.Fatalf("expected 2 buttons in row 2, got %d", len(row2))
+	}
+	if row2[0].Text != "sᴜᴘᴘᴏʀᴛ" || row2[0].URL != "https://t.me/KiwiSupport" {
+		t.Errorf("support button mismatch: %+v", row2[0])
+	}
+	if row2[1].Text != "ᴏᴡɴᴇʀ" || row2[1].URL != "https://t.me/OwnerUser" {
+		t.Errorf("owner button mismatch: %+v", row2[1])
+	}
+}
+
+// TestGuestQueryResultArticle_KeyboardSerialization verifies that:
+// 1. result.reply_markup exists INSIDE result (not at top level)
+// 2. result.reply_markup.inline_keyboard exists with correct rows
+// 3. ADD ME TO YOUR GROUP button exists with startgroup=true
+// 4. SUPPORT and OWNER buttons exist when configured
+// 5. Button URLs are correct
+// 6. Optional style/icon fields are omitted from JSON
+func TestGuestQueryResultArticle_KeyboardSerialization(t *testing.T) {
+	username := "TestMusicBot"
+	botName := "Test Bot"
+	supportChat := "@TestSupport"
+	ownerID := int64(123456789)
+	ownerUsername := "TestOwner"
+	emojis := loadGuestEmojis()
+
+	result := buildGuestResult(username, botName, supportChat, "", ownerID, ownerUsername, emojis, true)
+
+	params := answerGuestQueryParams{
+		GuestQueryID: "test-query-id-123",
+		Result:       result,
+	}
+
+	payloadBytes, err := json.Marshal(params)
+	if err != nil {
+		t.Fatalf("failed to marshal answerGuestQueryParams: %v", err)
+	}
+
+	var raw map[string]any
+	if err := json.Unmarshal(payloadBytes, &raw); err != nil {
+		t.Fatalf("failed to unmarshal generated payload: %v", err)
+	}
+
+	// 1. Verify reply_markup is inside result, NOT at top level
+	if _, topMarkup := raw["reply_markup"]; topMarkup {
+		t.Fatalf("reply_markup must NOT be serialized at the top level of answerGuestQuery")
+	}
+
+	rawResult, ok := raw["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected 'result' object in payload, got: %+v", raw["result"])
+	}
+
+	rawMarkup, ok := rawResult["reply_markup"].(map[string]any)
+	if !ok || rawMarkup == nil {
+		t.Fatalf("expected 'reply_markup' inside 'result', got: %+v", rawResult["reply_markup"])
+	}
+
+	rawKeyboard, ok := rawMarkup["inline_keyboard"].([]any)
+	if !ok || len(rawKeyboard) != 2 {
+		t.Fatalf("expected 2 rows in 'inline_keyboard', got: %+v", rawMarkup["inline_keyboard"])
+	}
+
+	// 2. Check Row 1: Add me to your group button
+	row1, ok := rawKeyboard[0].([]any)
+	if !ok || len(row1) != 1 {
+		t.Fatalf("expected 1 button in row 1, got: %+v", rawKeyboard[0])
+	}
+	btn1, ok := row1[0].(map[string]any)
+	if !ok {
+		t.Fatalf("expected button object in row 1, got: %+v", row1[0])
+	}
+	if btn1["text"] != "✙ ʌᴅᴅ ϻє ɪη ʏσυʀ ɢʀσυᴘ ✙" {
+		t.Errorf("row 1 button text mismatch: %v", btn1["text"])
+	}
+	expectedAddURL := "https://t.me/TestMusicBot?startgroup=true"
+	if btn1["url"] != expectedAddURL {
+		t.Errorf("row 1 button URL mismatch. Got: %v, want: %v", btn1["url"], expectedAddURL)
+	}
+	// Verify no experimental style or custom emoji on plain standard button
+	if _, hasStyle := btn1["style"]; hasStyle {
+		t.Errorf("expected no 'style' field in button, got: %v", btn1["style"])
+	}
+	if _, hasIcon := btn1["icon_custom_emoji_id"]; hasIcon {
+		t.Errorf("expected no 'icon_custom_emoji_id' field in button, got: %v", btn1["icon_custom_emoji_id"])
+	}
+
+	// 3. Check Row 2: Support and Owner buttons
+	row2, ok := rawKeyboard[1].([]any)
+	if !ok || len(row2) != 2 {
+		t.Fatalf("expected 2 buttons in row 2, got: %+v", rawKeyboard[1])
+	}
+
+	btnSupport, ok := row2[0].(map[string]any)
+	if !ok {
+		t.Fatalf("expected support button object in row 2, got: %+v", row2[0])
+	}
+	if btnSupport["text"] != "sᴜᴘᴘᴏʀᴛ" {
+		t.Errorf("support button text mismatch: %v", btnSupport["text"])
+	}
+	if btnSupport["url"] != "https://t.me/TestSupport" {
+		t.Errorf("support button URL mismatch: %v", btnSupport["url"])
+	}
+
+	btnOwner, ok := row2[1].(map[string]any)
+	if !ok {
+		t.Fatalf("expected owner button object in row 2, got: %+v", row2[1])
+	}
+	if btnOwner["text"] != "ᴏᴡɴᴇʀ" {
+		t.Errorf("owner button text mismatch: %v", btnOwner["text"])
+	}
+	if btnOwner["url"] != "https://t.me/TestOwner" {
+		t.Errorf("owner button URL mismatch: %v", btnOwner["url"])
 	}
 }
 

@@ -59,7 +59,7 @@ func handleActions(c *td.Client, m *td.Message) error {
 			"chat_id":       m.ChatID(),
 			"support_group": config.SupportChat,
 		})
-		if _, err := c.SendTextMessage(m.ChatID(), text, &td.SendTextMessageOpts{DisableWebPagePreview: true}); err != nil {
+		if _, err := core.SafeSend(c, m.ChatID(), text, &td.SendTextMessageOpts{DisableWebPagePreview: true}); err != nil {
 			logger.Errorf("failed to send supergroup conversion message to chat %d: %v", m.ChatID(), err)
 			return nil
 		}
@@ -195,7 +195,7 @@ func handleVoiceChatAction(c *td.Client, m *td.Message) error {
 	s.SetVoiceChat(isActive)
 
 	msgKey := utils.IfElse(isActive, "voicechat_started", "voicechat_ended")
-	if _, rerr := c.SendTextMessage(chatID, F(chatID, msgKey, locales.Arg{"duration": utils.FormatDuration(int(duration))}), nil); rerr != nil {
+	if _, rerr := core.SafeSend(c, chatID, F(chatID, msgKey, locales.Arg{"duration": utils.FormatDuration(int(duration))}), nil); rerr != nil {
 		logger.Error(rerr)
 	}
 	logger.Debugf("Voice chat %s in %d", msgKey, chatID)

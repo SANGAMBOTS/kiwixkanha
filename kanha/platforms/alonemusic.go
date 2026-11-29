@@ -63,7 +63,7 @@ func (a *AloneMusicPlatform) Name() state.PlatformName {
 }
 
 func (a *AloneMusicPlatform) Priority() int {
-	// Higher priority than Meow (85).
+	// Higher priority than Yuki (85).
 	return 100
 }
 

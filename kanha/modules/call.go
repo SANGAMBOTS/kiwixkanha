@@ -125,7 +125,7 @@ func callDiscardedHandler(chatID int64) {
 	apClearChat(chatID)
 	core.DropRoom(chatID)
 
-	if _, err := core.Bot.SendTextMessage(cid, F(cid, "call_discarded"), nil); err != nil {
+	if _, err := core.SafeSend(core.Bot, cid, F(cid, "call_discarded"), nil); err != nil {
 		logger.Error(err)
 	}
 }
@@ -182,7 +182,7 @@ func streamEndHandler(
 		if t == nil {
 			apClearChat(chatID)
 			core.DropRoom(chatID)
-			if _, err := c.SendTextMessage(cid, F(cid, "stream_queue_finished"), nil); err != nil {
+			if _, err := core.SafeSend(c, cid, F(cid, "stream_queue_finished"), nil); err != nil {
 				logger.Error(err)
 			}
 			return
@@ -225,7 +225,7 @@ func streamEndHandler(
 		statusText = F(cid, "cb_replaying")
 	}
 
-	statusMsg, err := c.SendTextMessage(cid, statusText, nil)
+	statusMsg, err := core.SafeSend(c, cid, statusText, nil)
 	if err != nil {
 		logger.Errorf("[call.go] Failed to send msg: %v", err)
 	}

@@ -119,7 +119,11 @@ func sanitizeAPIError(err error, apiKey string) error {
 	if err == nil || apiKey == "" {
 		return err
 	}
-	return errors.New(strings.ReplaceAll(err.Error(), apiKey, "***REDACTED***"))
+	msg := strings.ReplaceAll(err.Error(), apiKey, "***REDACTED***")
+	if escaped := url.QueryEscape(apiKey); escaped != "" && escaped != apiKey {
+		msg = strings.ReplaceAll(msg, escaped, "***REDACTED***")
+	}
+	return errors.New(msg)
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -129,6 +133,18 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func cloneTracks(in []*state.Track) []*state.Track {
+	out := make([]*state.Track, 0, len(in))
+	for _, t := range in {
+		if t == nil {
+			continue
+		}
+		c := *t
+		out = append(out, &c)
+	}
+	return out
 }
 
 func copyFile(src, dst string) error {
