@@ -234,7 +234,7 @@ func trySendCustomNowPlaying(
 var (
 	thumbKindCacheMu sync.RWMutex
 	thumbKindCache   = make(map[string]string)
-	thumbHTTPClient  = &http.Client{Timeout: 12 * time.Second}
+	thumbHTTPClient  = &http.Client{Timeout: 30 * time.Second}
 )
 
 func detectThumbMediaKind(rawURL string) string {
@@ -304,7 +304,7 @@ func downloadCachedThumbURL(rawURL, kind string) (string, error) {
 		return "", err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -424,17 +424,19 @@ func trySendCustomURLNowPlaying(
 
 	if m, err := sendThumbMedia(c, chatID, kind, remoteFile, msgText, markup); err == nil && m != nil {
 		return m
+	} else if err != nil {
+		logger.Warnf("[NowPlaying] Remote URL thumbnail send failed (%v), trying local cache download", err)
 	}
 
 	// Fallback: download once and send as local file if Telegram rejected the remote URL
 	localPath, err := downloadCachedThumbURL(cleanURL, kind)
 	if err != nil {
-		logger.Warnf("[NowPlaying] Global URL thumbnail failed (%v), falling back", err)
+		logger.Errorf("[NowPlaying] Global URL thumbnail download failed (%v), falling back to Kiwi", err)
 		return nil
 	}
 	m, err := sendThumbMedia(c, chatID, kind, &td.InputFileLocal{Path: localPath}, msgText, markup)
 	if err != nil {
-		logger.Warnf("[NowPlaying] Local cached URL thumbnail send failed (%v), falling back", err)
+		logger.Errorf("[NowPlaying] Local cached URL thumbnail send failed (%v), falling back to Kiwi", err)
 		return nil
 	}
 	return m
