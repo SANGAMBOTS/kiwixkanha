@@ -19,9 +19,18 @@ package modules
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"KanhaMusic/kanha/logger"
@@ -102,6 +111,13 @@ func sendNowPlaying(
 		fallbackMsg := showTrackMessage(c, statusMsg, chatID, r, t, msgText, false)
 		logger.Infof("[NowPlaying] Legacy thumbnail fallback sent successfully")
 		return fallbackMsg
+	}
+
+	// If global URL thumbnail mode is active, try sending the configured photo/video URL
+	if mode, thumbURL, err := database.GlobalThumbConfig(); err == nil && mode == database.ThumbModeURL && thumbURL != "" {
+		if urlMsg := trySendCustomURLNowPlaying(c, statusMsg, chatID, r, msgText, thumbURL); urlMsg != nil {
+			return urlMsg
+		}
 	}
 
 	// Try custom Kiwi Music Now Playing thumbnail
@@ -213,6 +229,215 @@ func trySendCustomNowPlaying(
 	}
 
 	return photo
+}
+
+var (
+	thumbKindCacheMu sync.RWMutex
+	thumbKindCache   = make(map[string]string)
+	thumbHTTPClient  = &http.Client{Timeout: 12 * time.Second}
+)
+
+func detectThumbMediaKind(rawURL string) string {
+	if u, err := url.Parse(rawURL); err == nil {
+		ext := strings.ToLower(path.Ext(u.Path))
+		switch ext {
+		case ".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi":
+			return "video"
+		case ".gif":
+			return "animation"
+		case ".jpg", ".jpeg", ".png", ".webp", ".bmp":
+			return "photo"
+		}
+	}
+
+	thumbKindCacheMu.RLock()
+	if cached, ok := thumbKindCache[rawURL]; ok {
+		thumbKindCacheMu.RUnlock()
+		return cached
+	}
+	thumbKindCacheMu.RUnlock()
+
+	kind := "photo"
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	if req, err := http.NewRequestWithContext(ctx, http.MethodHead, rawURL, nil); err == nil {
+		req.Header.Set("User-Agent", "Mozilla/5.0")
+		if resp, err := thumbHTTPClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+			ct := strings.ToLower(resp.Header.Get("Content-Type"))
+			switch {
+			case strings.HasPrefix(ct, "video/"):
+				kind = "video"
+			case strings.Contains(ct, "gif"):
+				kind = "animation"
+			}
+		}
+	}
+
+	thumbKindCacheMu.Lock()
+	thumbKindCache[rawURL] = kind
+	thumbKindCacheMu.Unlock()
+	return kind
+}
+
+func downloadCachedThumbURL(rawURL, kind string) (string, error) {
+	ext := ".jpg"
+	switch kind {
+	case "video":
+		ext = ".mp4"
+	case "animation":
+		ext = ".gif"
+	}
+	if u, err := url.Parse(rawURL); err == nil {
+		if pExt := strings.ToLower(path.Ext(u.Path)); pExt != "" && len(pExt) <= 5 {
+			ext = pExt
+		}
+	}
+
+	sum := sha256.Sum256([]byte(rawURL))
+	localPath := filepath.Join("downloads", "thumb_"+hex.EncodeToString(sum[:8])+ext)
+	if fileExists(localPath) {
+		return localPath, nil
+	}
+
+	if err := os.MkdirAll("downloads", 0o755); err != nil {
+		return "", err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+
+	resp, err := thumbHTTPClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("thumbnail URL returned HTTP %d", resp.StatusCode)
+	}
+
+	out, err := os.Create(localPath)
+	if err != nil {
+		return "", err
+	}
+	n, copyErr := io.Copy(out, io.LimitReader(resp.Body, 30<<20))
+	closeErr := out.Close()
+	if copyErr != nil || closeErr != nil || n == 0 {
+		_ = os.Remove(localPath)
+		if copyErr != nil {
+			return "", copyErr
+		}
+		if closeErr != nil {
+			return "", closeErr
+		}
+		return "", errors.New("empty thumbnail response")
+	}
+	return localPath, nil
+}
+
+func buildThumbInputContent(kind string, file td.InputFile, caption *td.FormattedText) td.InputMessageContent {
+	switch kind {
+	case "video":
+		return &td.InputMessageVideo{
+			Video: &td.InputVideo{
+				Video:             file,
+				SupportsStreaming: true,
+			},
+			Caption: caption,
+		}
+	case "animation":
+		return &td.InputMessageAnimation{
+			Animation: &td.InputAnimation{
+				Animation: file,
+			},
+			Caption: caption,
+		}
+	default:
+		return &td.InputMessagePhoto{
+			Photo: &td.InputPhoto{
+				Photo: file,
+			},
+			Caption: caption,
+		}
+	}
+}
+
+func sendThumbMedia(
+	c *td.Client,
+	chatID int64,
+	kind string,
+	file td.InputFile,
+	msgText string,
+	markup td.ReplyMarkup,
+) (*td.Message, error) {
+	switch kind {
+	case "video":
+		return c.SendVideo(chatID, file, &td.SendVideoOpts{
+			Caption:           msgText,
+			ParseMode:         "HTML",
+			ReplyMarkup:       markup,
+			SupportsStreaming: true,
+		})
+	case "animation":
+		return c.SendAnimation(chatID, file, &td.SendAnimationOpts{
+			Caption:     msgText,
+			ParseMode:   "HTML",
+			ReplyMarkup: markup,
+		})
+	default:
+		return c.SendPhoto(chatID, file, &td.SendPhotoOpts{
+			Caption:     msgText,
+			ParseMode:   "HTML",
+			ReplyMarkup: markup,
+		})
+	}
+}
+
+func trySendCustomURLNowPlaying(
+	c *td.Client,
+	statusMsg *td.Message,
+	chatID int64,
+	r *core.RoomState,
+	msgText string,
+	thumbURL string,
+) *td.Message {
+	cleanURL := utils.CleanURL(thumbURL)
+	kind := detectThumbMediaKind(cleanURL)
+	markup := core.GetPlayMarkup(chatID, r, false)
+	remoteFile := td.InputFileRemote{Id: cleanURL}
+
+	if statusMsg != nil {
+		if caption, err := c.GetFormattedText(msgText, nil, "HTML"); err == nil {
+			content := buildThumbInputContent(kind, remoteFile, caption)
+			if m, err := c.EditMessageMedia(chatID, content, statusMsg.Id, &td.EditMessageMediaOpts{ReplyMarkup: markup}); err == nil && m != nil {
+				return m
+			}
+		}
+		_ = statusMsg.Delete(c, true)
+	}
+
+	if m, err := sendThumbMedia(c, chatID, kind, remoteFile, msgText, markup); err == nil && m != nil {
+		return m
+	}
+
+	// Fallback: download once and send as local file if Telegram rejected the remote URL
+	localPath, err := downloadCachedThumbURL(cleanURL, kind)
+	if err != nil {
+		logger.Warnf("[NowPlaying] Global URL thumbnail failed (%v), falling back", err)
+		return nil
+	}
+	m, err := sendThumbMedia(c, chatID, kind, &td.InputFileLocal{Path: localPath}, msgText, markup)
+	if err != nil {
+		logger.Warnf("[NowPlaying] Local cached URL thumbnail send failed (%v), falling back", err)
+		return nil
+	}
+	return m
 }
 
 // showTrackMessage sends or edits a track message with optional artwork,

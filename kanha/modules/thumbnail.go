@@ -18,10 +18,13 @@
 package modules
 
 import (
+	"fmt"
+	"net/url"
 	"strings"
 
 	td "github.com/Kanha/Meow"
 
+	"KanhaMusic/kanha/core"
 	"KanhaMusic/kanha/database"
 	"KanhaMusic/kanha/locales"
 	"KanhaMusic/kanha/utils"
@@ -44,6 +47,18 @@ func init() {
 
 <b>⚠️ Note:</b>
 This setting affects all future playback messages in this chat.`
+
+	helpTexts["/setthumb"] = `<i>Set a global photo or video thumbnail URL for Now Playing messages (Sudo/Owner only).</i>
+
+<u>Usage:</u>
+<b>/setthumb [url]</b> — Save a Catbox, Yukisbox, or direct photo/video URL`
+
+	chThumbHelp := `<i>Switch the global Now Playing thumbnail style between Kiwi Thumbnail and URL Thumbnail (Sudo/Owner only).</i>
+
+<u>Usage:</u>
+<b>/chthumb</b> or <b>/changethumb</b> — Open thumbnail mode selector`
+	helpTexts["/chthumb"] = chThumbHelp
+	helpTexts["/changethumb"] = chThumbHelp
 }
 
 func nothumbHandler(c *td.Client, m *td.Message) error {
@@ -92,4 +107,186 @@ func nothumbHandler(c *td.Client, m *td.Message) error {
 		"action": action,
 	}), nil)
 	return rerr
+}
+
+func validateThumbURL(raw string) (string, error) {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return "", fmt.Errorf("empty URL")
+	}
+	u, err := url.ParseRequestURI(cleaned)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("please provide a valid http/https photo or video URL")
+	}
+	return u.String(), nil
+}
+
+func globalThumbView(mode, thumbURL string) (string, td.ReplyMarkup) {
+	kiwiLabel := "🎨 Kiwi Thumbnail"
+	urlLabel := "🔗 URL Thumbnail"
+	modeDisplay := "Kiwi Thumbnail"
+
+	if mode == database.ThumbModeURL {
+		urlLabel = "✅ 🔗 URL Thumbnail"
+		modeDisplay = "URL Thumbnail"
+	} else {
+		kiwiLabel = "✅ 🎨 Kiwi Thumbnail"
+	}
+
+	urlDisplay := "<i>Not set</i>"
+	if thumbURL != "" {
+		urlDisplay = fmt.Sprintf("<code>%s</code>", utils.EscapeHTML(thumbURL))
+	}
+
+	text := fmt.Sprintf(
+		"🖼️ <b>Global Thumbnail Settings</b>\n\n"+
+			"<b>Current Mode:</b> %s\n"+
+			"<b>Saved URL:</b> %s\n\n"+
+			"<i>Choose which thumbnail style the bot should use globally for Now Playing messages:</i>",
+		modeDisplay,
+		urlDisplay,
+	)
+
+	markup := &td.ReplyMarkupInlineKeyboard{
+		Rows: [][]td.InlineKeyboardButton{
+			{
+				core.DataBtn(kiwiLabel, "gthumb:"+database.ThumbModeKiwi),
+				core.DataBtn(urlLabel, "gthumb:"+database.ThumbModeURL),
+			},
+			{
+				core.DataBtn(F(0, "CLOSE_BTN"), "close"),
+			},
+		},
+	}
+	return text, markup
+}
+
+func setThumbHandler(c *td.Client, m *td.Message) error {
+	if !checkSudo(c, m) {
+		return nil
+	}
+
+	raw := strings.TrimSpace(m.Args())
+	if raw == "" && m.ReplyToMessageID() > 0 {
+		if reply, err := m.GetReplyMessage(c); err == nil && reply != nil {
+			raw = strings.TrimSpace(reply.Text())
+		}
+	}
+
+	if raw == "" {
+		_, currentURL, _ := database.GlobalThumbConfig()
+		urlDisplay := "<i>Not set</i>"
+		if currentURL != "" {
+			urlDisplay = fmt.Sprintf("<code>%s</code>", utils.EscapeHTML(currentURL))
+		}
+		_, err := m.ReplyText(c, fmt.Sprintf(
+			"🖼️ <b>Set Global Thumbnail URL</b>\n\n"+
+				"<b>Usage:</b> <code>/setthumb https://files.catbox.moe/...</code>\n"+
+				"<b>Current URL:</b> %s\n\n"+
+				"<i>Supports hosted photo or video URLs (Catbox, Yukisbox, etc.). Use /chthumb to switch modes.</i>",
+			urlDisplay,
+		), &td.SendTextMessageOpts{ParseMode: "HTML", DisableWebPagePreview: true})
+		return err
+	}
+
+	// Take first token if extra text was included.
+	if fields := strings.Fields(raw); len(fields) > 0 {
+		raw = fields[0]
+	}
+
+	validURL, err := validateThumbURL(raw)
+	if err != nil {
+		_, rerr := m.ReplyText(c, "❌ Invalid URL: "+err.Error(), nil)
+		return rerr
+	}
+
+	if err := database.SetGlobalThumbURL(validURL); err != nil {
+		_, rerr := m.ReplyText(c, "❌ Failed to save thumbnail URL to database: "+err.Error(), nil)
+		return rerr
+	}
+
+	mode, _, _ := database.GlobalThumbConfig()
+	_, markup := globalThumbView(mode, validURL)
+	_, rerr := m.ReplyText(c, fmt.Sprintf(
+		"✅ <b>Global thumbnail URL saved!</b>\n\n"+
+			"<b>URL:</b> <code>%s</code>\n"+
+			"<b>Active Mode:</b> %s\n\n"+
+			"<i>Select a mode below or use /chthumb anytime:</i>",
+		utils.EscapeHTML(validURL),
+		utils.IfElse(mode == database.ThumbModeURL, "URL Thumbnail", "Kiwi Thumbnail"),
+	), &td.SendTextMessageOpts{
+		ParseMode:             "HTML",
+		DisableWebPagePreview: true,
+		ReplyMarkup:           markup,
+	})
+	return rerr
+}
+
+func changeThumbHandler(c *td.Client, m *td.Message) error {
+	if !checkSudo(c, m) {
+		return nil
+	}
+
+	mode, thumbURL, err := database.GlobalThumbConfig()
+	if err != nil {
+		_, rerr := m.ReplyText(c, "❌ Failed to load global thumbnail settings.", nil)
+		return rerr
+	}
+
+	text, markup := globalThumbView(mode, thumbURL)
+	_, rerr := m.ReplyText(c, text, &td.SendTextMessageOpts{
+		ParseMode:             "HTML",
+		DisableWebPagePreview: true,
+		ReplyMarkup:           markup,
+	})
+	return rerr
+}
+
+func globalThumbCallbackHandler(c *td.Client, u *td.UpdateNewCallbackQuery) error {
+	if !isOwnerOrSudo(u.SenderUserId) {
+		u.Answer(c, 0, true, F(u.ChatId, "only_sudo"), "")
+		return nil
+	}
+
+	parts := strings.SplitN(u.DataString(), ":", 2)
+	if len(parts) != 2 || parts[0] != "gthumb" {
+		u.Answer(c, 0, true, F(u.ChatId, "invalid_request"), "")
+		return nil
+	}
+
+	targetMode := parts[1]
+	if targetMode != database.ThumbModeKiwi && targetMode != database.ThumbModeURL {
+		u.Answer(c, 0, true, F(u.ChatId, "invalid_request"), "")
+		return nil
+	}
+
+	currentMode, thumbURL, err := database.GlobalThumbConfig()
+	if err != nil {
+		u.Answer(c, 0, true, "❌ Failed to read thumbnail settings.", "")
+		return nil
+	}
+
+	if targetMode == database.ThumbModeURL && thumbURL == "" {
+		u.Answer(c, 0, true, "⚠️ No thumbnail URL set! Send /setthumb <url> first.", "")
+		return nil
+	}
+
+	if currentMode == targetMode {
+		u.Answer(c, 0, false, "Already using this thumbnail mode.", "")
+		return nil
+	}
+
+	if err := database.SetGlobalThumbMode(targetMode); err != nil {
+		u.Answer(c, 0, true, "❌ Failed to update thumbnail mode.", "")
+		return nil
+	}
+
+	u.Answer(c, 0, false, "✅ Global thumbnail mode updated!", "")
+	text, markup := globalThumbView(targetMode, thumbURL)
+	_, err = u.EditMessageText(c, text, &td.EditTextMessageOpts{
+		ParseMode:             "HTML",
+		DisableWebPagePreview: true,
+		ReplyMarkup:           markup,
+	})
+	return err
 }

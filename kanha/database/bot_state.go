@@ -42,6 +42,8 @@ type BotState struct {
 	AutoLeave     bool        `bson:"autoleave"`
 	LoggerEnabled bool        `bson:"logger"`
 	Maintenance   Maintenance `bson:"maint,omitempty"`
+	ThumbMode     string      `bson:"thumb_mode,omitempty"`
+	ThumbURL      string      `bson:"thumb_url,omitempty"`
 
 	// runtime indexes for fast lookup
 	servedUsersMap map[int64]struct{} `bson:"-"`

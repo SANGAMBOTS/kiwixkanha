@@ -132,6 +132,9 @@ func Init(bot *td.Client, assistants *core.AssistantManager) {
 	bot.OnCommand("cend", WithBlacklistMessage(cstopHandler))
 	bot.OnCommand("nothumb", WithBlacklistMessage(nothumbHandler))
 	bot.OnCommand("nothumbs", WithBlacklistMessage(nothumbHandler))
+	bot.OnCommand("setthumb", WithBlacklistMessage(setThumbHandler))
+	bot.OnCommand("chthumb", WithBlacklistMessage(changeThumbHandler))
+	bot.OnCommand("changethumb", WithBlacklistMessage(changeThumbHandler))
 	bot.OnCommand("channelplay", WithBlacklistMessage(setCPlayHandler))
 	bot.OnCommand("setcplay", WithBlacklistMessage(setCPlayHandler))
 	bot.OnCommand("addsudoer", WithBlacklistMessage(handleAddSudo))
@@ -213,6 +216,7 @@ func Init(bot *td.Client, assistants *core.AssistantManager) {
 	bot.OnUpdateNewCallbackQuery(WithBlacklistCallback(roomHandle), callbackquery.Regex("^room:-?\\d+:\\w+$"))
 	bot.OnUpdateNewCallbackQuery(WithBlacklistCallback(emptyCBHandler), callbackquery.Regex("progress"))
 	bot.OnUpdateNewCallbackQuery(WithBlacklistCallback(autoplayCallbackHandler), callbackquery.Equal("autoplay:toggle"))
+	bot.OnUpdateNewCallbackQuery(WithBlacklistCallback(globalThumbCallbackHandler), callbackquery.Regex("^gthumb:(kiwi|url)$"))
 
 	assistants.ForEach(func(a *core.Assistant) {
 		a.Ntg.OnStreamEnd(streamEndHandler)

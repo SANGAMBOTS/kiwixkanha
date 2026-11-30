@@ -17,6 +17,65 @@
 
 package database
 
+import "strings"
+
+const (
+	ThumbModeKiwi = "kiwi"
+	ThumbModeURL  = "url"
+)
+
+// GlobalThumbConfig returns the bot-wide thumbnail mode ("kiwi" or "url") and custom URL.
+func GlobalThumbConfig() (string, string, error) {
+	s, err := getBotState()
+	if err != nil {
+		return ThumbModeKiwi, "", err
+	}
+	mode := strings.ToLower(strings.TrimSpace(s.ThumbMode))
+	if mode != ThumbModeURL {
+		mode = ThumbModeKiwi
+	}
+	return mode, strings.TrimSpace(s.ThumbURL), nil
+}
+
+// GlobalThumbMode returns the bot-wide thumbnail mode ("kiwi" or "url").
+func GlobalThumbMode() (string, error) {
+	mode, _, err := GlobalThumbConfig()
+	return mode, err
+}
+
+// SetGlobalThumbMode sets the bot-wide thumbnail mode ("kiwi" or "url").
+func SetGlobalThumbMode(mode string) error {
+	normalized := strings.ToLower(strings.TrimSpace(mode))
+	if normalized != ThumbModeURL {
+		normalized = ThumbModeKiwi
+	}
+	return modifyBotState(func(s *BotState) bool {
+		if s.ThumbMode == normalized {
+			return false
+		}
+		s.ThumbMode = normalized
+		return true
+	})
+}
+
+// GlobalThumbURL returns the globally configured custom thumbnail URL.
+func GlobalThumbURL() (string, error) {
+	_, u, err := GlobalThumbConfig()
+	return u, err
+}
+
+// SetGlobalThumbURL sets the globally configured custom thumbnail URL.
+func SetGlobalThumbURL(thumbURL string) error {
+	trimmed := strings.TrimSpace(thumbURL)
+	return modifyBotState(func(s *BotState) bool {
+		if s.ThumbURL == trimmed {
+			return false
+		}
+		s.ThumbURL = trimmed
+		return true
+	})
+}
+
 // ThumbnailsDisabled returns whether thumbnails are disabled for the chat.
 // Returns false by default (thumbnails enabled).
 func ThumbnailsDisabled(chatID int64) (bool, error) {
