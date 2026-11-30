@@ -261,7 +261,8 @@ func detectThumbMediaKind(rawURL string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	if req, err := http.NewRequestWithContext(ctx, http.MethodHead, rawURL, nil); err == nil {
-		req.Header.Set("User-Agent", "Mozilla/5.0")
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+		req.Header.Set("Accept", "*/*")
 		if resp, err := thumbHTTPClient.Do(req); err == nil {
 			_ = resp.Body.Close()
 			ct := strings.ToLower(resp.Header.Get("Content-Type"))
@@ -310,7 +311,8 @@ func downloadCachedThumbURL(rawURL, kind string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+	req.Header.Set("Accept", "*/*")
 
 	resp, err := thumbHTTPClient.Do(req)
 	if err != nil {
@@ -336,7 +338,7 @@ func downloadCachedThumbURL(rawURL, kind string) (string, error) {
 		if closeErr != nil {
 			return "", closeErr
 		}
-		return "", errors.New("empty thumbnail response")
+		return "", fmt.Errorf("empty thumbnail response (status=%d, content-type=%q)", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
 	return localPath, nil
 }
