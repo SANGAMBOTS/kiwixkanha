@@ -204,6 +204,10 @@ func setThumbHandler(c *td.Client, m *td.Message) error {
 		_, rerr := m.ReplyText(c, "❌ Failed to save thumbnail URL to database: "+err.Error(), nil)
 		return rerr
 	}
+	if err := database.SetGlobalThumbMode(database.ThumbModeURL); err != nil {
+		_, rerr := m.ReplyText(c, "❌ Saved URL, but failed to switch mode: "+err.Error(), nil)
+		return rerr
+	}
 
 	mode, _, _ := database.GlobalThumbConfig()
 	_, markup := globalThumbView(mode, validURL)
