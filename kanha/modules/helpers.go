@@ -412,12 +412,43 @@ func trySendCustomURLNowPlaying(
 	cleanURL := utils.CleanURL(thumbURL)
 	kind := detectThumbMediaKind(cleanURL)
 	markup := core.GetPlayMarkup(chatID, r, false)
+
+	// ── Priority 1: use cached Telegram file_id (no network, most reliable) ──
+	if fileID, err := database.GlobalThumbFileID(); err == nil && fileID != "" {
+		cachedFile := td.InputFileRemote{Id: fileID}
+		if statusMsg != nil {
+			if caption, err := c.GetFormattedText(msgText, nil, "HTML"); err == nil {
+				content := buildThumbInputContent(kind, cachedFile, caption)
+				if m, err := c.EditMessageMedia(chatID, content, statusMsg.Id, &td.EditMessageMediaOpts{ReplyMarkup: markup}); err == nil && m != nil {
+					return m
+				}
+			}
+			_ = statusMsg.Delete(c, true)
+		}
+		if m, err := sendThumbMedia(c, chatID, kind, cachedFile, msgText, markup); err == nil && m != nil {
+			// Also cache the new file_id if the message returned a different one (Telegram may remap IDs).
+			if newID := m.RemoteFileID(); newID != "" && newID != fileID {
+				_ = database.SetGlobalThumbFileID(newID)
+			}
+			return m
+		} else if err != nil {
+			logger.Warnf("[NowPlaying] Cached file_id send failed (%v), trying remote URL", err)
+			// file_id may be stale — clear it so next /setthumb re-uploads
+			_ = database.SetGlobalThumbFileID("")
+		}
+	}
+
+	// ── Priority 2: try sending the remote URL directly via TDLib ──
 	remoteFile := td.InputFileRemote{Id: cleanURL}
 
 	if statusMsg != nil {
 		if caption, err := c.GetFormattedText(msgText, nil, "HTML"); err == nil {
 			content := buildThumbInputContent(kind, remoteFile, caption)
 			if m, err := c.EditMessageMedia(chatID, content, statusMsg.Id, &td.EditMessageMediaOpts{ReplyMarkup: markup}); err == nil && m != nil {
+				// Cache the file_id for future use
+				if fid := m.RemoteFileID(); fid != "" {
+					_ = database.SetGlobalThumbFileID(fid)
+				}
 				return m
 			}
 		}
@@ -425,12 +456,15 @@ func trySendCustomURLNowPlaying(
 	}
 
 	if m, err := sendThumbMedia(c, chatID, kind, remoteFile, msgText, markup); err == nil && m != nil {
+		if fid := m.RemoteFileID(); fid != "" {
+			_ = database.SetGlobalThumbFileID(fid)
+		}
 		return m
 	} else if err != nil {
 		logger.Warnf("[NowPlaying] Remote URL thumbnail send failed (%v), trying local cache download", err)
 	}
 
-	// Fallback: download once and send as local file if Telegram rejected the remote URL
+	// ── Priority 3: download locally and send as InputFileLocal ──
 	localPath, err := downloadCachedThumbURL(cleanURL, kind)
 	if err != nil {
 		logger.Errorf("[NowPlaying] Global URL thumbnail download failed (%v), falling back to Kiwi", err)
@@ -440,6 +474,11 @@ func trySendCustomURLNowPlaying(
 	if err != nil {
 		logger.Errorf("[NowPlaying] Local cached URL thumbnail send failed (%v), falling back to Kiwi", err)
 		return nil
+	}
+	// Cache the file_id from the local upload for all future sends.
+	if fid := m.RemoteFileID(); fid != "" {
+		_ = database.SetGlobalThumbFileID(fid)
+		logger.Infof("[NowPlaying] file_id cached after local upload: %s…", fid[:min(20, len(fid))])
 	}
 	return m
 }

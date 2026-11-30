@@ -24,7 +24,7 @@ const (
 	ThumbModeURL  = "url"
 )
 
-// GlobalThumbConfig returns the bot-wide thumbnail mode ("kiwi" or "url") and custom URL.
+// GlobalThumbConfig returns the bot-wide thumbnail mode ("kiwi" or "url"), custom URL, and cached file_id.
 func GlobalThumbConfig() (string, string, error) {
 	s, err := getBotState()
 	if err != nil {
@@ -72,6 +72,27 @@ func SetGlobalThumbURL(thumbURL string) error {
 			return false
 		}
 		s.ThumbURL = trimmed
+		return true
+	})
+}
+
+// GlobalThumbFileID returns the Telegram file_id cached for the custom thumbnail.
+func GlobalThumbFileID() (string, error) {
+	s, err := getBotState()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(s.ThumbFileID), nil
+}
+
+// SetGlobalThumbFileID stores the Telegram file_id for the custom thumbnail.
+func SetGlobalThumbFileID(fileID string) error {
+	trimmed := strings.TrimSpace(fileID)
+	return modifyBotState(func(s *BotState) bool {
+		if s.ThumbFileID == trimmed {
+			return false
+		}
+		s.ThumbFileID = trimmed
 		return true
 	})
 }

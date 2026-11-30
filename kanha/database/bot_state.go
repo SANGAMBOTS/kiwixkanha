@@ -44,6 +44,7 @@ type BotState struct {
 	Maintenance   Maintenance `bson:"maint,omitempty"`
 	ThumbMode     string      `bson:"thumb_mode,omitempty"`
 	ThumbURL      string      `bson:"thumb_url,omitempty"`
+	ThumbFileID   string      `bson:"thumb_file_id,omitempty"`
 
 	// runtime indexes for fast lookup
 	servedUsersMap map[int64]struct{} `bson:"-"`

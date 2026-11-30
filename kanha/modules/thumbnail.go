@@ -24,9 +24,11 @@ import (
 
 	td "github.com/Kanha/Meow"
 
+	"KanhaMusic/config"
 	"KanhaMusic/kanha/core"
 	"KanhaMusic/kanha/database"
 	"KanhaMusic/kanha/locales"
+	"KanhaMusic/kanha/logger"
 	"KanhaMusic/kanha/utils"
 )
 
@@ -204,10 +206,18 @@ func setThumbHandler(c *td.Client, m *td.Message) error {
 		_, rerr := m.ReplyText(c, "❌ Failed to save thumbnail URL to database: "+err.Error(), nil)
 		return rerr
 	}
+	// Clear old file_id so it gets re-uploaded for the new URL.
+	_ = database.SetGlobalThumbFileID("")
+
 	if err := database.SetGlobalThumbMode(database.ThumbModeURL); err != nil {
 		_, rerr := m.ReplyText(c, "❌ Saved URL, but failed to switch mode: "+err.Error(), nil)
 		return rerr
 	}
+
+	// Upload the file to Telegram now to obtain a stable file_id.
+	// This avoids Railway → Catbox network failures at playback time.
+	uploadStatus, _ := m.ReplyText(c, "⏳ Uploading thumbnail to Telegram… (this may take a moment)", &td.SendTextMessageOpts{ParseMode: "HTML"})
+	go uploadThumbAndCacheFileID(c, validURL, uploadStatus, m.ChatID())
 
 	mode, _, _ := database.GlobalThumbConfig()
 	_, markup := globalThumbView(mode, validURL)
@@ -215,7 +225,7 @@ func setThumbHandler(c *td.Client, m *td.Message) error {
 		"✅ <b>Global thumbnail URL saved!</b>\n\n"+
 			"<b>URL:</b> <code>%s</code>\n"+
 			"<b>Active Mode:</b> %s\n\n"+
-			"<i>Select a mode below or use /chthumb anytime:</i>",
+			"<i>Uploading file to Telegram for instant playback… Select a mode below or use /chthumb anytime:</i>",
 		utils.EscapeHTML(validURL),
 		utils.IfElse(mode == database.ThumbModeURL, "URL Thumbnail", "Kiwi Thumbnail"),
 	), &td.SendTextMessageOpts{
@@ -224,6 +234,78 @@ func setThumbHandler(c *td.Client, m *td.Message) error {
 		ReplyMarkup:           markup,
 	})
 	return rerr
+}
+
+// uploadThumbAndCacheFileID downloads the thumbnail URL as a local file,
+// uploads it to config.LoggerID (or owner PM) to get a stable Telegram file_id,
+// saves that file_id in the database, and optionally edits the status message.
+func uploadThumbAndCacheFileID(c *td.Client, thumbURL string, statusMsg *td.Message, chatID int64) {
+	cleanURL := utils.CleanURL(thumbURL)
+	kind := detectThumbMediaKind(cleanURL)
+
+	localPath, err := downloadCachedThumbURL(cleanURL, kind)
+	if err != nil {
+		logger.Errorf("[SetThumb] Could not download thumbnail for pre-upload (%v); file_id will be cached on first play", err)
+		if statusMsg != nil {
+			_, _ = statusMsg.EditText(c, "⚠️ Could not pre-upload thumbnail (download failed). Will retry on first song play.", &td.EditTextMessageOpts{ParseMode: "HTML"})
+		}
+		return
+	}
+
+	// Determine target chat for the silent upload (logger or owner).
+	targetChat := config.LoggerID
+	if targetChat == 0 {
+		targetChat = config.OwnerID
+	}
+	if targetChat == 0 {
+		targetChat = chatID
+	}
+
+	var uploaded *td.Message
+	switch kind {
+	case "video":
+		uploaded, err = c.SendVideo(targetChat, &td.InputFileLocal{Path: localPath}, &td.SendVideoOpts{
+			Caption:             "🖼️ [Kiwi] Global thumbnail pre-upload",
+			DisableNotification: true,
+		})
+	case "animation":
+		uploaded, err = c.SendAnimation(targetChat, &td.InputFileLocal{Path: localPath}, &td.SendAnimationOpts{
+			Caption:             "🖼️ [Kiwi] Global thumbnail pre-upload",
+			DisableNotification: true,
+		})
+	default:
+		uploaded, err = c.SendPhoto(targetChat, &td.InputFileLocal{Path: localPath}, &td.SendPhotoOpts{
+			Caption:             "🖼️ [Kiwi] Global thumbnail pre-upload",
+			DisableNotification: true,
+		})
+	}
+
+	if err != nil || uploaded == nil {
+		logger.Errorf("[SetThumb] Pre-upload to Telegram failed (%v); file_id not cached", err)
+		if statusMsg != nil {
+			_, _ = statusMsg.EditText(c, "⚠️ Pre-upload to Telegram failed. Will retry on first song play.", &td.EditTextMessageOpts{ParseMode: "HTML"})
+		}
+		return
+	}
+
+	fileID := uploaded.RemoteFileID()
+	if fileID == "" {
+		logger.Warnf("[SetThumb] Uploaded message has no remote file_id")
+		if statusMsg != nil {
+			_, _ = statusMsg.EditText(c, "⚠️ Uploaded but could not extract file_id. Will retry on first play.", &td.EditTextMessageOpts{ParseMode: "HTML"})
+		}
+		return
+	}
+
+	if err := database.SetGlobalThumbFileID(fileID); err != nil {
+		logger.Errorf("[SetThumb] Failed to save file_id to DB: %v", err)
+	} else {
+		logger.Infof("[SetThumb] Thumbnail pre-uploaded. file_id cached: %s…", fileID[:min(20, len(fileID))])
+	}
+
+	if statusMsg != nil {
+		_, _ = statusMsg.EditText(c, "✅ Thumbnail uploaded and cached! Now Playing will use it instantly.", &td.EditTextMessageOpts{ParseMode: "HTML"})
+	}
 }
 
 func changeThumbHandler(c *td.Client, m *td.Message) error {
