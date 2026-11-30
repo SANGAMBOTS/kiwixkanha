@@ -171,6 +171,23 @@ func setThumbHandler(c *td.Client, m *td.Message) error {
 	raw := strings.TrimSpace(m.Args())
 	if raw == "" && m.ReplyToMessageID() > 0 {
 		if reply, err := c.GetMessage(m.ChatID(), m.ReplyToMessageID()); err == nil && reply != nil {
+			if fid := reply.RemoteFileID(); fid != "" {
+				if err := database.SetGlobalThumbFileID(fid); err != nil {
+					_, rerr := m.ReplyText(c, "❌ Failed to save thumbnail file_id: "+err.Error(), nil)
+					return rerr
+				}
+				_ = database.SetGlobalThumbURL("tg://media")
+				if err := database.SetGlobalThumbMode(database.ThumbModeURL); err != nil {
+					_, rerr := m.ReplyText(c, "❌ Saved media, but failed to switch mode: "+err.Error(), nil)
+					return rerr
+				}
+				_, markup := globalThumbView(database.ThumbModeURL, "Telegram Media (cached)")
+				_, rerr := m.ReplyText(c, "✅ <b>Global thumbnail set from replied media!</b>\n\n<b>Active Mode:</b> URL/Custom Thumbnail\n<i>Now Playing will use this media instantly across all chats.</i>", &td.SendTextMessageOpts{
+					ParseMode:   "HTML",
+					ReplyMarkup: markup,
+				})
+				return rerr
+			}
 			raw = strings.TrimSpace(reply.Text())
 		}
 	}
