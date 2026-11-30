@@ -296,7 +296,7 @@ func downloadCachedThumbURL(rawURL, kind string) (string, error) {
 
 	sum := sha256.Sum256([]byte(rawURL))
 	localPath := filepath.Join("downloads", "thumb_"+hex.EncodeToString(sum[:8])+ext)
-	if fileExists(localPath) {
+	if info, err := os.Stat(localPath); err == nil && info.Size() > 0 {
 		return localPath, nil
 	}
 

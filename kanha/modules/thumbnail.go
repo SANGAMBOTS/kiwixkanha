@@ -168,7 +168,7 @@ func setThumbHandler(c *td.Client, m *td.Message) error {
 
 	raw := strings.TrimSpace(m.Args())
 	if raw == "" && m.ReplyToMessageID() > 0 {
-		if reply, err := m.GetReplyMessage(c); err == nil && reply != nil {
+		if reply, err := c.GetMessage(m.ChatID(), m.ReplyToMessageID()); err == nil && reply != nil {
 			raw = strings.TrimSpace(reply.Text())
 		}
 	}
