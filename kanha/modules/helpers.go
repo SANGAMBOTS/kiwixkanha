@@ -432,10 +432,22 @@ func trySendCustomURLNowPlaying(
 			}
 			return m
 		} else if err != nil {
+			if strings.Contains(err.Error(), "Video as Photo") {
+				if m, verr := sendThumbMedia(c, chatID, "video", cachedFile, msgText, markup); verr == nil && m != nil {
+					if newID := m.RemoteFileID(); newID != "" && newID != fileID {
+						_ = database.SetGlobalThumbFileID(newID)
+					}
+					return m
+				}
+			}
 			logger.Warnf("[NowPlaying] Cached file_id send failed (%v), trying remote URL", err)
 			// file_id may be stale — clear it so next /setthumb re-uploads
 			_ = database.SetGlobalThumbFileID("")
 		}
+	}
+
+	if !strings.HasPrefix(strings.ToLower(cleanURL), "http://") && !strings.HasPrefix(strings.ToLower(cleanURL), "https://") {
+		return nil
 	}
 
 	// ── Priority 2: try sending the remote URL directly via TDLib ──
