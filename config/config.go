@@ -84,6 +84,10 @@ var (
 
 	Port = getEnv("PORT", "8000")
 
+	// MCP (Model Context Protocol) server settings.
+	MCPEnabled   = getEnvBool("MCP_ENABLED", true)
+	MCPAuthToken = getEnv("MCP_AUTH_TOKEN", "")
+
 	StartTime = time.Now()
 
 	logr = logger.GetLogger("config")

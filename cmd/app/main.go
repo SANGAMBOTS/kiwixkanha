@@ -40,6 +40,7 @@ import (
 	"KanhaMusic/kanha/database"
 	"KanhaMusic/kanha/locales"
 	"KanhaMusic/kanha/logger"
+	"KanhaMusic/kanha/mcp"
 	"KanhaMusic/kanha/modules"
 )
 
@@ -100,10 +101,11 @@ func main() {
 }
 
 func startHTTPServer() {
+	http.Handle("/mcp", mcp.Handler())
 	go func() {
 		addr := "0.0.0.0:" + config.Port
 
-		logger.Infof("HTTP server listening on %s", addr)
+		logger.Infof("HTTP server listening on %s (MCP endpoint: /mcp)", addr)
 
 		if err := http.ListenAndServe(addr, nil); err != nil {
 			// logger.Fatalf("HTTP server failed: %v", err)
